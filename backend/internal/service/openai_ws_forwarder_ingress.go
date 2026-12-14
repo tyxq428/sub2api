@@ -389,6 +389,16 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 		}
 		upstreamModel := normalizeOpenAIModelForUpstream(account, account.GetMappedModel(requestModel))
+		mapped := requestModel != originalModel || account.GetMappedModel(requestModel) != requestModel
+		maxEffort := ""
+		if hooks != nil {
+			maxEffort = hooks.MaxReasoningEffort
+		}
+		if next, _, fallbackErr := applyMappedOpenAIReasoningFallback(normalized, account, originalModel, upstreamModel, maxEffort, mapped); fallbackErr != nil {
+			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, fallbackErr.Error(), fallbackErr)
+		} else {
+			normalized = next
+		}
 		if modelMissing || upstreamModel != originalModel {
 			next, setErr := applyPayloadMutation(normalized, "model", upstreamModel)
 			if setErr != nil {

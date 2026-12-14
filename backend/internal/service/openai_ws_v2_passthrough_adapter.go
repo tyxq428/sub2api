@@ -745,6 +745,15 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if capturedSessionModel != "" && capturedSessionModel != strings.TrimSpace(gjson.GetBytes(firstClientMessage, "model").String()) {
 		firstClientMessage = s.ReplaceModelInBody(firstClientMessage, capturedSessionModel)
 	}
+	maxMappedEffort := ""
+	if hooks != nil {
+		maxMappedEffort = hooks.MaxReasoningEffort
+	}
+	if next, _, fallbackErr := applyMappedOpenAIReasoningFallback(firstClientMessage, account, initialRequestModel, capturedSessionModel, maxMappedEffort, hooks != nil && hooks.MapRequestModel != nil); fallbackErr != nil {
+		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, fallbackErr.Error(), fallbackErr)
+	} else {
+		firstClientMessage = next
+	}
 	firstMessageResponsesLite := isOpenAIResponsesLiteWebSocketPayload(firstClientMessage)
 	if normalized, compatibilityChanged, normalizeErr := normalizeOpenAIResponsesWebSocketCompatibilityBody(firstClientMessage, account, firstMessageResponsesLite); normalizeErr != nil {
 		return fmt.Errorf("normalize first websocket response.create: %w", normalizeErr)
@@ -1094,6 +1103,13 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			}
 			if isResponseCreate && model != "" && model != strings.TrimSpace(gjson.GetBytes(payload, "model").String()) {
 				payload = s.ReplaceModelInBody(payload, model)
+			}
+			if isResponseCreate {
+				if next, _, fallbackErr := applyMappedOpenAIReasoningFallback(payload, account, requestModelForThisFrame, model, maxMappedEffort, hooks != nil && hooks.MapRequestModel != nil); fallbackErr != nil {
+					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, fallbackErr.Error(), fallbackErr)
+				} else {
+					payload = next
+				}
 			}
 			out, blocked, policyErr := s.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, model, payload)
 			// 多轮 passthrough usage：仅在成功（non-block / non-err）

@@ -1753,13 +1753,24 @@ func explicitRequestedReasoningEffortFromBody(body []byte) string {
 	return raw
 }
 
+// canonicalExplicitRequestedReasoningEffort preserves recognized explicit
+// client values for usage/audit only. It is not a group policy validator.
+func canonicalExplicitRequestedReasoningEffort(raw string) string {
+	switch value := strings.ToLower(strings.TrimSpace(raw)); value {
+	case "none", "ultra", "persistent":
+		return value
+	default:
+		return NormalizeMaxReasoningEffort(raw)
+	}
+}
+
 // CanonicalRequestedReasoningEffort extracts the client-requested effort before
 // group policy rewriting and before model-family remapping (max -> xhigh).
 // Empty or unknown values return nil. "max" is preserved even for models that
 // later persist "xhigh".
 func CanonicalRequestedReasoningEffort(body []byte, modelCandidates ...string) *string {
 	if raw := explicitRequestedReasoningEffortFromBody(body); raw != "" {
-		canonical := NormalizeMaxReasoningEffort(raw)
+		canonical := canonicalExplicitRequestedReasoningEffort(raw)
 		if canonical == "" {
 			return nil
 		}
@@ -2543,7 +2554,7 @@ func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any, modelC
 		}
 	}
 	if raw != "" {
-		canonical := NormalizeMaxReasoningEffort(raw)
+		canonical := canonicalExplicitRequestedReasoningEffort(raw)
 		if canonical == "" {
 			return nil
 		}

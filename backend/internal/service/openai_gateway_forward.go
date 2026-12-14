@@ -25,6 +25,40 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
 		SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
 	}
+	// Resolve the selected account's actual target without changing the
+	// group/channel/account model mapping or the failover source body.
+	if account != nil && account.Platform == PlatformOpenAI && !isOpenAIResponsesCompactPath(c) {
+		routedModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+		requestedModel := routedModel
+		alias, hasAlias := openAIManualResponseModelAliasFromContext(ctx)
+		if !hasAlias && c != nil && c.Request != nil {
+			alias, hasAlias = openAIManualResponseModelAliasFromContext(c.Request.Context())
+		}
+		if hasAlias && alias.routedModel == routedModel {
+			requestedModel = alias.requestedModel
+		}
+		billingModel, target := resolveOpenAIForwardMappedModels(account, routedModel, false)
+		mapped := requestedModel != routedModel || billingModel != routedModel
+		maxEffort := ""
+		if c != nil {
+			maxEffort = mappedOpenAIReasoningMax(apiKeyGroup(getAPIKeyFromContext(c)))
+		}
+		next, _, fallbackErr := applyMappedOpenAIReasoningFallback(body, account, requestedModel, target, maxEffort, mapped)
+		if fallbackErr != nil {
+			if c != nil {
+				status := http.StatusBadRequest
+				errorType := "invalid_request_error"
+				if IsReasoningEffortPolicyDenied(fallbackErr) {
+					status = http.StatusForbidden
+					errorType = "forbidden_error"
+					MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+				}
+				c.JSON(status, gin.H{"error": gin.H{"type": errorType, "message": fallbackErr.Error()}})
+			}
+			return nil, fallbackErr
+		}
+		body = next
+	}
 	filteredBody, filterErr := filterOpenAIResponsesNoneReasoningEffortForAccount(account, body)
 	if filterErr != nil {
 		return nil, filterErr
